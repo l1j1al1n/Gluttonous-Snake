@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>贪吃蛇 - Gluttonous Snake</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #1a1a2e;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            color: #eee;
+        }
+        .container {
+            text-align: center;
+        }
+        h1 {
+            font-size: 2rem;
+            margin-bottom: 8px;
+            color: #00d4aa;
+            letter-spacing: 2px;
+        }
+        .score {
+            font-size: 1.15rem;
+            margin-bottom: 12px;
+            color: #aaa;
+        }
+        .score span {
+            color: #fff;
+            font-weight: bold;
+        }
+        .canvas-wrapper {
+            position: relative;
+            display: inline-block;
+        }
+        canvas {
+            border: 2px solid #00d4aa;
+            background: #16213e;
+            display: block;
+            border-radius: 4px;
+        }
+        .overlay {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: none;
+        }
+        .overlay-text {
+            font-size: 1.8rem;
+            font-weight: bold;
+            text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+            padding: 12px 24px;
+            border-radius: 8px;
+        }
+        .overlay-text.game-over {
+            color: #e74c3c;
+            background: rgba(0,0,0,0.6);
+        }
+        .overlay-text.won {
+            color: #f1c40f;
+            background: rgba(0,0,0,0.6);
+        }
+        .controls {
+            margin-top: 14px;
+        }
+        button {
+            padding: 8px 28px;
+            font-size: 1rem;
+            background: #00d4aa;
+            color: #1a1a2e;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+        button:hover { background: #00b894; }
+        .hint {
+            margin-top: 10px;
+            font-size: 0.85rem;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>贪吃蛇</h1>
+    <div class="score">得分: <span id="scoreDisplay">0</span></div>
+    <div class="canvas-wrapper">
+        <canvas id="gameCanvas"></canvas>
+        <div id="overlay" class="overlay" style="display:none;">
+            <div id="overlayText" class="overlay-text"></div>
+        </div>
+    </div>
+    <div class="controls">
+        <button id="restartBtn">重新开始</button>
+    </div>
+    <div class="hint">使用方向键 / WASD 控制移动</div>
+</div>
+
+<script>
+    const API = '/api/game';
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreSpan = document.getElementById('scoreDisplay');
+    const overlay = document.getElementById('overlay');
+    const overlayText = document.getElementById('overlayText');
+
+    const CELL = 20;
+    let boardW = 20, boardH = 20;
+    canvas.width = boardW * CELL;
+    canvas.height = boardH * CELL;
+
+    let pendingDirection = null;
+    let gameRunning = false;
+    let state = null;
+
+    async function newGame() {
+        const res = await fetch(`${API}/new`, { method: 'POST' });
+        state = await res.json();
+        boardW = state.boardWidth;
+        boardH = state.boardHeight;
+        canvas.width = boardW * CELL;
+        canvas.height = boardH * CELL;
+        pendingDirection = null;
+        overlay.style.display = 'none';
+        render(state);
+    }
+
+    async function tick(dir) {
+        const res = await fetch(`${API}/tick`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ direction: dir })
+        });
+        return await res.json();
+    }
+
+    function render(s) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw food
+        if (s.food) {
+            ctx.fillStyle = '#e74c3c';
+            ctx.shadowColor = '#e74c3c';
+            ctx.shadowBlur = 8;
+            ctx.beginPath();
+            ctx.arc(
+                s.food.x * CELL + CELL / 2,
+                s.food.y * CELL + CELL / 2,
+                CELL / 2 - 2, 0, Math.PI * 2
+            );
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        // Draw snake
+        const segments = s.snake;
+        for (let i = 0; i < segments.length; i++) {
+            const seg = segments[i];
+            const x = seg.x * CELL;
+            const y = seg.y * CELL;
+
+            if (i === 0) {
+                ctx.fillStyle = '#00d4aa';
+            } else {
+                const t = 1 - (i / segments.length) * 0.5;
+                ctx.fillStyle = `rgb(${Math.floor(0 * t)}, ${Math.floor(212 * t)}, ${Math.floor(170 * t)})`;
+            }
+
+            ctx.shadowColor = i === 0 ? '#00d4aa' : 'transparent';
+            ctx.shadowBlur = i === 0 ? 6 : 0;
+            ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2);
+        }
+        ctx.shadowBlur = 0;
+
+        // Draw grid
+        ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+        ctx.lineWidth = 0.5;
+        for (let x = 0; x <= boardW; x++) {
+            ctx.beginPath(); ctx.moveTo(x * CELL, 0); ctx.lineTo(x * CELL, canvas.height); ctx.stroke();
+        }
+        for (let y = 0; y <= boardH; y++) {
+            ctx.beginPath(); ctx.moveTo(0, y * CELL); ctx.lineTo(canvas.width, y * CELL); ctx.stroke();
+        }
+
+        scoreSpan.textContent = s.score;
+
+        if (s.gameOver) {
+            overlay.style.display = 'flex';
+            overlayText.className = 'overlay-text ' + (s.won ? 'won' : 'game-over');
+            overlayText.textContent = s.won ? '你赢了!' : '游戏结束';
+        }
+    }
+
+    async function loop() {
+        if (!gameRunning) return;
+        try {
+            state = await tick(pendingDirection);
+            pendingDirection = null;
+            render(state);
+            if (state.gameOver) {
+                gameRunning = false;
+            } else {
+                const delay = Math.max(80, 200 - state.score * 4);
+                setTimeout(loop, delay);
+            }
+        } catch (e) {
+            console.error(e);
+            setTimeout(loop, 500);
+        }
+    }
+
+    function start() {
+        if (gameRunning) return;
+        newGame().then(() => {
+            gameRunning = true;
+            loop();
+        });
+    }
+
+    document.addEventListener('keydown', (e) => {
+        const map = {
+            'ArrowUp': 'UP', 'ArrowDown': 'DOWN',
+            'ArrowLeft': 'LEFT', 'ArrowRight': 'RIGHT',
+            'w': 'UP', 'W': 'UP',
+            's': 'DOWN', 'S': 'DOWN',
+            'a': 'LEFT', 'A': 'LEFT',
+            'd': 'RIGHT', 'D': 'RIGHT'
+        };
+        const dir = map[e.key];
+        if (dir) {
+            e.preventDefault();
+            if (state && state.gameOver) {
+                start();
+            } else {
+                pendingDirection = dir;
+            }
+        }
+        if (e.key === ' ' || e.key === 'Enter') {
+            if (state && state.gameOver) start();
+        }
+    });
+
+    document.getElementById('restartBtn').addEventListener('click', start);
+
+    start();
+</script>
+</body>
+</html>
